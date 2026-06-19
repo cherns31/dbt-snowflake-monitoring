@@ -2,24 +2,18 @@
 {{ config(materialized='table') }}
 
 with hour_spine as (
-    {% if execute %}
-{% set stg_metering_history_relation = load_relation(ref('stg_metering_history')) %}
-        {% if stg_metering_history_relation %}
-            {% set results = run_query("select coalesce(min(convert_timezone('UTC', start_time)), '2023-01-01 00:00:00') from " ~ ref('stg_metering_history')) %}
-            {% set start_date = "'" ~ results.columns[0][0] ~ "'" %}
-            {% set results = run_query("select coalesce(dateadd(hour, 1, max(convert_timezone('UTC', start_time))), '2023-01-01 01:00:00') from " ~ ref('stg_metering_history')) %}
-            {% set end_date = "'" ~ results.columns[0][0] ~ "'" %}
-        {% else %}
-            {% set start_date = "'2023-01-01 00:00:00'" %} {# this is just a dummy date for initial compilations before stg_metering_history exists #}
-            {% set end_date = "'2023-01-01 01:00:00'" %} {# this is just a dummy date for initial compilations before stg_metering_history exists #}
-        {% endif %}
-    {% endif %}
-{{ dbt_utils.date_spine(
-            datepart="hour",
-            start_date=start_date,
-            end_date=end_date
-        )
-    }}
+    -- Fusion-compat: the upstream package uses a compile-time `run_query()`
+    -- against stg_metering_history to bound the spine. Fusion's parser
+    -- doesn't execute arbitrary SQL during parse, so we use a fixed start
+    -- of 2023-01-01 (predates Snowflake's ACCOUNT_USAGE retention window
+    -- so the spine always fully covers the source) and end at the next
+    -- hour. Override either via the `snowflake_monitoring_hourly_spend_start`
+    -- and `snowflake_monitoring_hourly_spend_end` vars if needed.
+    {{ dbt_utils.date_spine(
+        datepart="hour",
+        start_date="'" ~ var('snowflake_monitoring_hourly_spend_start', '2023-01-01 00:00:00') ~ "'",
+        end_date=var('snowflake_monitoring_hourly_spend_end', "dateadd(hour, 1, convert_timezone('UTC', current_timestamp))")
+    ) }}
 ),
 
 hours as (
